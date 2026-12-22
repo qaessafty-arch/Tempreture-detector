@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wire the switch in 3D</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light}*{box-sizing:border-box;min-width:0}
+html,body{height:100%}body{margin:0;display:flex;flex-direction:column;font:18px/1.45 Barlow,"Segoe UI",Arial,sans-serif;color:#10212c;background:#fff;overflow:hidden}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden;background:radial-gradient(circle at 50% 40%,#ffd75e,#f7b21b 75%)}
+canvas{position:absolute;inset:0;display:block;touch-action:none}
+#wait{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;font-weight:600}
+#tags span{position:absolute;left:0;top:0;padding:3px 10px;border-radius:5px;background:#fff;font-size:15px;font-weight:600;white-space:nowrap;box-shadow:0 2px 6px #0003;pointer-events:none}
+#tags span.hot{background:#10212c;color:#fff}
+#back{position:absolute;left:12px;top:12px;background:#fff;color:#10212c;text-decoration:none;font-size:15px;font-weight:600;padding:10px 14px;border-radius:8px;box-shadow:0 2px 8px #0002}
+#panel{padding:16px 20px 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 28px;align-items:center;max-width:1180px;width:100%;margin:0 auto}
+h1{margin:0;font-size:26px;line-height:1.15}p{margin:4px 0 0;min-height:52px}
+#dots{grid-column:1/-1;display:flex;gap:5px}#dots button{flex:1;min-height:32px;padding:0;border:0;background:none;position:relative}
+#dots button:before{content:"";position:absolute;left:0;right:0;top:12px;height:8px;border-radius:4px;background:#dbe3e6}#dots button.done:before{background:#0a6c8e}
+button{font:inherit;font-weight:600;color:inherit;cursor:pointer;min-height:48px;border:1px solid #c5d0d5;background:#fff;border-radius:8px;padding:8px 18px}
+button:disabled{opacity:.4;cursor:default}#next,#flip{background:#0a6c8e;border-color:#0a6c8e;color:#fff}
+#btns{display:flex;gap:8px}:focus-visible{outline:3px solid #0a6c8e;outline-offset:2px}[hidden]{display:none!important}
+@media(max-width:760px){#panel{grid-template-columns:minmax(0,1fr);padding:10px 16px 14px}h1{font-size:22px}p{font-size:17px;min-height:74px}#btns button{flex:1;padding:8px}#tags span{font-size:13px;padding:2px 7px}}
+</style>
+</head>
+<body>
+<main id="stage"><div id="wait">Loading the 3D model…</div><div id="tags"></div><a id="back" href="index.html">Full circuit</a></main>
+<div id="panel">
+  <div id="dots" role="group" aria-label="Steps"></div>
+  <div aria-live="polite"><h1 id="t"></h1><p id="d"></p></div>
+  <div id="btns"><button id="prev">Back</button><button id="flip" hidden></button><button id="next">Next</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/geometries/RoundedBoxGeometry.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+/* view: where the camera looks and how far; tags: names shown */
+const STEPS=[
+ ['Turn everything off','Take the battery off its clip. Pull the round plug and the USB cable out of the Arduino.','all',['bat','clip','plug','ard','sw']],
+ ['Look at your switch','It has 3 legs in a row. You will use the middle leg and the right leg. The 2 flat tabs at the ends only hold it, so leave them empty.','sw',['mid','right','left','tab1','tab2']],
+ ['Cut the red wire','Cut only the red wire, in the middle. Do not cut the black wire.','cut',['red','black']],
+ ['Bare the 2 ends','Remove about 1 cm of the red plastic from each cut end, so you can see the metal.','cut',['endA','endB']],
+ ['Battery end to the middle leg','Take the red end that comes from the battery. Twist its metal tightly around the middle leg.','sw',['endA','mid']],
+ ['Plug end to the right leg','Take the other red end, the one going to the round plug. Twist it tightly around the right leg.','sw',['endB','right']],
+ ['Tape each leg','Wrap tape around each joint on its own. The metal of the 2 joints must never touch each other.','sw',['tapeA','tapeB']],
+ ['Put the battery on','Push the slider left first. That is OFF. Then press the battery onto its clip.','all',['off','bat']],
+ ['Push in the round plug','Push the round plug into the round socket on the Arduino. Nothing lights yet, because the switch is off.','plug',['plug','ard','off']],
+ ['Slide it on','Press the button, or click the switch. Right is ON and the lights work. Left is OFF.','all',['on','light','led']]];
+let step=0,on=false;
+$('dots').innerHTML=STEPS.map((s,i)=>`<button data-i="${i}" aria-label="Step ${i+1}: ${s[0]}"></button>`).join('');
+let view=()=>{};
+function show(i){step=i;if(i<9)on=false;const s=STEPS[i];$('t').textContent=`${i+1}. ${s[0]}`;$('d').textContent=s[1];$('prev').disabled=!i;$('next').hidden=i===9;$('flip').hidden=i!==9;[...$('dots').children].forEach((b,k)=>{b.className=k<=i?'done':'';k===i?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current')});label();view()}
+const label=()=>$('flip').textContent=on?'Switch is ON. Turn off':'Switch is OFF. Turn on';
+const flip=()=>{if(step===9){on=!on;label()}};
+$('prev').onclick=()=>show(step-1);$('next').onclick=()=>show(step+1);$('flip').onclick=flip;$('dots').onclick=e=>e.target.dataset.i&&show(+e.target.dataset.i);
+onkeydown=e=>{if(e.key==='ArrowRight'&&step<9)show(step+1);if(e.key==='ArrowLeft'&&step)show(step-1)};
+
+function scene(){
+THREE.ColorManagement.legacyMode=false;
+const T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z),stage=$('stage'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const R=new T.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.outputEncoding=T.sRGBEncoding;R.toneMapping=T.ACESFilmicToneMapping;R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;stage.prepend(R.domElement);
+const sc=new T.Scene(),cam=new T.PerspectiveCamera(34,1,1,500),oc=new T.OrbitControls(cam,R.domElement);oc.maxPolarAngle=1.45;oc.minDistance=14;oc.maxDistance=220;
+sc.environment=new T.PMREMGenerator(R).fromScene(new T.RoomEnvironment(),.04).texture;
+const sun=new T.DirectionalLight('#fff4e0',1.2);sun.position.set(-20,60,30);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.05;Object.assign(sun.shadow.camera,{left:-50,right:50,top:40,bottom:-40,far:150});sc.add(sun);
+const mat=(c,r=.45,m=0,o={})=>new T.MeshStandardMaterial({color:c,roughness:r,metalness:m,envMapIntensity:.55,...o}),steel=()=>mat('#cfd3d6',.28,1),copper=mat('#d98a4b',.3,.9),black=()=>mat('#1a1c1e',.5);
+const add=(g,geo,m,x=0,y=0,z=0)=>{const o=new T.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o);return o};
+const box=(g,w,h,d,m,x,y,z,r=.15)=>add(g,new T.RoundedBoxGeometry(w,h,d,3,Math.min(r,w/2.1,h/2.1,d/2.1)),m,x,y,z),cyl=(g,r,l,m,x,y,z,ax)=>{const o=add(g,new T.CylinderGeometry(r,r,l,28),m,x,y,z);if(ax==='x')o.rotation.z=Math.PI/2;if(ax==='z')o.rotation.x=Math.PI/2;return o};
+const text=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));const t=new T.CanvasTexture(c);t.encoding=T.sRGBEncoding;t.anisotropy=8;return t};
+const flat=(g,w,d,t,x,y,z)=>{const m=add(g,new T.PlaneGeometry(w,d),mat('#fff',.5,0,{map:t,transparent:true}),x,y,z);m.rotation.x=-Math.PI/2;m.castShadow=false};
+const G=()=>{const g=new T.Group();sc.add(g);return g};
+const floor=add(sc,new T.PlaneGeometry(400,400),new T.ShadowMaterial({opacity:.28}));floor.rotation.x=-Math.PI/2;floor.castShadow=false;
+/* switch, lying as in the photo: slider away from you, legs towards you */
+const sw=G(),Y=1.6,LEG={left:-2.6,mid:0,right:2.6};
+box(sw,10.4,3.2,3.4,steel(),0,Y,-2.4,.3);box(sw,9.6,1.5,.8,mat('#c98b45',.7),0,Y,-.4,.1);
+const slider=box(sw,2.6,2,6,black(),-2.2,Y,-6.4,.15),legM={};
+for(const k in LEG){legM[k]=steel();box(sw,1,.4,1,legM[k],LEG[k],Y,.3,.05);box(sw,.55,.4,4,legM[k],LEG[k],Y,2.4,.15)}
+for(const s of[1,-1])box(sw,.25,1.5,5,steel(),s*5.1,Y,1.4,.08);
+/* battery and clip */
+const bat=G();box(bat,16,6,9,mat('#f0ad12',.3,.3),-8.6,3,0,.7);box(bat,4,6.06,9.06,mat('#17436e',.3,.3),-2.5,3,0,.6);for(const s of[1,-1])cyl(bat,1.2,1.3,steel(),.2,3,s*2.3,'x');
+flat(bat,11,8,text(880,640,g=>{g.fillStyle='#fff';g.font='700 330px Arial';g.textBaseline='middle';g.fillText('9V',90,320)}),-10.2,6.03,0);
+flat(bat,3.4,8,text(272,640,g=>{g.fillStyle='#fff';g.font='700 170px Arial';g.textAlign='center';g.textBaseline='middle';g.fillText('−',136,140);g.fillText('+',136,500)}),-2.5,6.05,0);
+const CX=-24,CZ=2;const clip=G();clip.position.set(CX,0,CZ);box(clip,.9,5.6,8.6,black(),1.4,3,0,.3);for(const s of[1,-1])cyl(clip,.95,.7,steel(),.7,3,s*2.3,'x');
+/* arduino with lights */
+const AX=33,ard=G();box(ard,20,.6,17,mat('#0b7391',.4,.1),AX,1.2,-2,.2);box(ard,5,3.6,3.4,black(),AX-8,3.3,2.5,.2);const hole=cyl(ard,1.25,.1,mat('#000',1),AX-10.52,3.3,2.5,'x');
+box(ard,5,3.6,4.2,steel(),AX-8,3.3,-6.5,.2);box(ard,11,1.2,2.6,black(),AX+3,2.2,1.5,.1);for(const[z,x,w]of[[-9.6,3,13],[5.6,4,11]])box(ard,w,2.6,1,black(),AX+x,2.8,z,.08);
+flat(ard,8,4,text(640,320,g=>{g.fillStyle='#fff';g.font='700 190px Arial';g.fillText('UNO',30,220)}),AX+3.5,1.53,-4.4);
+for(const x of[-8,8])for(const z of[-9,5])cyl(ard,.7,.9,mat('#eee'),AX+x,.45,z);
+const onM=mat('#1d6b3a',.3,0,{emissive:'#1f6',emissiveIntensity:0});box(ard,1.1,.5,.7,onM,AX+8.3,1.7,-6.6,.05);
+const BZ=-21;box(ard,16,2.4,8,mat('#f6f6f1',.6),AX,1.2,BZ,.3);
+const LED={};[['b','#1f6fff',-4],['o','#ff8a00',0],['r','#e5261f',4]].forEach(([k,c,x],i)=>{const m=mat(c,.12,0,{transparent:true,opacity:.88,emissive:c,emissiveIntensity:0}),g=new T.Group();g.position.set(AX+x,5.2,BZ);ard.add(g);cyl(g,1,2.2,m,0,1.1,0);add(g,new T.SphereGeometry(1,24,14,0,7,0,Math.PI/2),m,0,2.2,0);cyl(g,1.2,.4,m,0,.1,0);for(const s of[.4,-.4])cyl(g,.1,3.2,steel(),s,-1.5,0);LED[k]=m;
+ add(ard,new T.TubeGeometry(new T.CatmullRomCurve3([V(AX+x*.4+1,4,-9.6),V(AX+x*.7+.5,7,-13),V(AX+x,2.3,BZ+3)]),30,.22,8),mat(c))});
+const lamp=new T.PointLight('#ff8a00',0,30,1.6);lamp.position.set(AX,9.5,BZ+1.5);sc.add(lamp);
+const glow=new T.Sprite(new T.SpriteMaterial({depthWrite:false,transparent:true,opacity:0,blending:T.AdditiveBlending,map:text(128,128,g=>{const r=g.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,'#ff8a00');r.addColorStop(1,'#ff8a0000');g.fillStyle=r;g.fillRect(0,0,128,128)})}));glow.scale.setScalar(13);glow.position.set(AX,7,BZ);sc.add(glow);
+/* round plug */
+const plug=G();cyl(plug,1.05,2.8,steel(),-1.4,0,0,'x');cyl(plug,1.6,4.6,black(),-5,0,0,'x');cyl(plug,1.05,1.6,black(),-8,0,0,'x');
+/* scissors */
+const sci=G(),blades=[];for(const s of[1,-1]){const g=new T.Group();sci.add(g);const b=box(g,.9,.35,8,steel(),0,s*.2,-4,.1);const h=box(g,.7,.4,5,mat('#d4244b',.4),0,s*.2,2.4,.2);const r=add(g,new T.TorusGeometry(1.7,.42,12,30),mat('#d4244b',.4),s*-1.1,s*.2,6);r.rotation.x=Math.PI/2;blades.push([g,s])}
+/* wires that move */
+const redM=mat('#e02020',.4),blkM=mat('#1b1d1f',.45),tapeM=mat('#12a3a8',.6),W={};
+const wire=(k,m)=>W[k]={o:add(sc,new T.BufferGeometry(),m),c:null};wire('a',redM);wire('b',redM);wire('n',blkM);wire('ca',copper);wire('cb',copper);
+const coil=[0,1].map(()=>{const p=[];for(let i=0;i<=70;i++){const a=i/70*Math.PI*8;p.push(V(Math.cos(a)*.48,Math.sin(a)*.42,i/70*1.9))}return add(sc,new T.TubeGeometry(new T.CatmullRomCurve3(p),140,.15,8),copper)});
+const tape=[0,1].map(()=>cyl(sc,.85,3.4,tapeM,0,Y,3.4,'z'));
+const tube=(k,p,r)=>{const c=new T.CatmullRomCurve3(p,false,'centripetal');W[k].o.geometry.dispose();W[k].o.geometry=new T.TubeGeometry(c,70,r,10);W[k].c=c};
+const beads=[0,1,2].map(()=>{const m=new T.InstancedMesh(new T.SphereGeometry(.62,14,10),new T.MeshBasicMaterial({color:'#fff'}),14);m.frustumCulled=false;sc.add(m);return m});
+/* state: numbers that glide between steps */
+const goal=i=>({bat:i>=7?0:1,plug:i>=8?1:0,cut:i>=2?1:0,bare:i>=3?1:0,a:i>=4?1:0,b:i>=5?1:0,tape:i>=6?1:0,s:on?1:0,sci:i===2?1:0});
+const S=goal(0),LZ=11,L=(p,q,t)=>p.clone().lerp(q,t);let A=V(0,0,0),B=V(0,0,0),last='';
+function build(){
+ bat.position.set(CX-S.bat*7,0,CZ);const px=18.5+S.plug*4.7;plug.position.set(px,1.7+S.plug*1.6,2.5+(1-S.plug)*4);
+ const pe=plug.position.clone().add(V(-8.6,0,0)),gap=S.cut*1.6,b=S.bare*1.8;
+ /* the red insulation stops at A and B; bare copper reaches the leg */
+ A=L(V(-gap-b,.7,LZ),V(LEG.mid,Y,5.6),S.a);B=L(V(gap+b,.7,LZ),V(LEG.right,Y,5.6),S.b);
+ const a1=L(A.clone().add(V(-4,0,0)),A.clone().add(V(-.3,-.4,4)),S.a),b1=L(B.clone().add(V(3,0,0)),B.clone().add(V(.3,-.4,4)),S.b);
+ tube('a',[V(CX+1.8,3,CZ+2.3),V(CX+4.5,1.6,CZ+4),V(-13,.7,LZ),a1,A],.5);tube('b',[B,b1,V(pe.x-1.6,1,pe.z+2),pe.clone().add(V(0,0,.35))],.5);
+ tube('n',[V(CX+1.8,3,CZ-2.3),V(CX+5,.8,CZ-5),V(-10,.55,-13),V(6,.55,-12.5),V(pe.x-3.5,.8,pe.z-5),pe.clone().add(V(0,0,-.4))],.5);
+ const tA=L(A.clone().add(V(b+.01,0,0)),V(LEG.mid,Y,4.2),S.a),tB=L(B.clone().add(V(-b-.01,0,0)),V(LEG.right,Y,4.2),S.b);tube('ca',[A,tA],.26);tube('cb',[B,tB],.26);W.ca.o.visible=W.cb.o.visible=S.bare>.02;
+ coil.forEach((c,i)=>{const k=i?S.b:S.a;c.visible=k>.9;c.position.set(i?LEG.right:LEG.mid,Y,2.5)});
+ tape.forEach((t,i)=>{t.visible=S.tape>.02;t.scale.set(1,Math.max(.01,S.tape),1);t.position.set(i?LEG.right:LEG.mid,Y,5.9-1.7*S.tape)});
+ slider.position.x=-2.2+S.s*4.4;sci.visible=S.sci>.02&&S.sci<=1;sci.position.set(0,.9,LZ+5+(1-S.sci)*12);const op=.12+.38*Math.abs(1-S.cut*1);for(const[g,s]of blades)g.rotation.y=s*op}
+/* names */
+const at={bat:()=>bat.position.clone().add(V(-9,6.5,0)),clip:()=>V(CX+1.4,6,CZ),plug:()=>plug.position.clone().add(V(-5,1.8,0)),ard:()=>V(AX+2,3,-3),sw:()=>V(0,3.4,-3),mid:()=>V(0,2,3.8),right:()=>V(2.6,2,1.6),left:()=>V(-2.6,2,1.6),tab1:()=>V(-5.1,2,3.4),tab2:()=>V(5.1,2,3.4),red:()=>V(-2,1.2,LZ),black:()=>V(-6,1,-13),endA:()=>A.clone().add(V(-1.2*(1-S.a),.5,1.8*S.a)),endB:()=>B.clone().add(V(1.2*(1-S.b),.5,1.8*S.b)),tapeA:()=>V(0,2.5,4.4),tapeB:()=>V(2.6,2.5,4.4),off:()=>V(slider.position.x,2.6,-8),on:()=>V(slider.position.x,2.6,-8),light:()=>V(AX+8.3,2,-6.6),led:()=>V(AX,8.6,BZ)};
+const NAME={bat:'Battery',clip:'Battery clip',plug:'Round plug',ard:'Arduino',sw:'Your switch',mid:'Middle leg: use',right:'Right leg: use',left:'Left leg: empty',tab1:'Tab: no wire',tab2:'Tab: no wire',red:'Red wire: cut here',black:'Black wire: do not cut',endA:'From the battery',endB:'To the round plug',tapeA:'Tape',tapeB:'Tape',off:'OFF',on:'ON',light:'ON light',led:'Orange LED'};
+/* side the name sits on: x, y offset in pixels */
+const OFF={left:[-105,-50],right:[105,-50],mid:[-120,50],tab1:[-90,50],tab2:[95,50],endA:[-100,40],endB:[70,52],tapeA:[-70,40],tapeB:[80,40],red:[-110,46],on:[0,-34],off:[0,-34]};
+const NS='http://www.w3.org/2000/svg',svg=document.createElementNS(NS,'svg');svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';$('tags').before(svg);
+const tag={};for(const k in NAME){const e=document.createElement('span');e.textContent=NAME[k];$('tags').append(e);const l=document.createElementNS(NS,'line');l.setAttribute('stroke','#10212c');l.setAttribute('stroke-width',2);svg.append(l);tag[k]={e,l}}
+let Wd=1,Hd=1;const v=V();
+function names(){const list=STEPS[step][3],sm=Wd<600?.62:1;for(const k in tag){const{e,l}=tag[k],vis=list.includes(k);e.style.display=l.style.display=vis?'':'none';if(!vis)continue;if(k==='on')e.textContent=on?'ON':'OFF';e.className=['mid','right','on'].includes(k)&&!(k==='on'&&!on)?'hot':'';v.copy(at[k]()).project(cam);const x=(v.x+1)/2*Wd,y=(1-v.y)/2*Hd,o=OFF[k]||[0,-40],w=e.offsetWidth,h=e.offsetHeight;const lx=Math.max(4,Math.min(Wd-w-4,x+o[0]*sm-w/2)),ly=Math.max(4,Math.min(Hd-h-4,y+o[1]-h/2));e.style.transform=`translate(${lx|0}px,${ly|0}px)`;l.setAttribute('x1',x);l.setAttribute('y1',y);l.setAttribute('x2',lx+w/2);l.setAttribute('y2',ly+h/2)}}
+/* camera */
+const VIEW={all:[V(-1.5,0,-4),V(0,1.05,1),88,106],sw:[V(0,1,1.5),V(.12,1.5,1),36,17],cut:[V(0,0,1),V(0,1.3,1),52,30],plug:[V(16,1,1),V(-.15,1,1),62,44]};let trip=null;
+view=()=>{const[t,d,dist,wide]=VIEW[STEPS[step][2]];const need=Math.max(dist,wide/(2*Math.tan(.297)*cam.aspect));const p=t.clone().add(d.clone().normalize().multiplyScalar(need));trip={t:still?1:0,p0:cam.position.clone(),t0:oc.target.clone(),p,t1:t}};
+new ResizeObserver(()=>{Wd=stage.clientWidth;Hd=stage.clientHeight;R.setSize(Wd,Hd);cam.aspect=Wd/Hd;cam.updateProjectionMatrix();view();trip.t=1}).observe(stage);
+R.domElement.addEventListener('wheel',()=>trip=null,{passive:true});
+let dn;const ray=new T.Raycaster();R.domElement.addEventListener('pointerdown',e=>{dn=[e.clientX,e.clientY];trip=null});R.domElement.addEventListener('pointerup',e=>{if(!dn||Math.hypot(e.clientX-dn[0],e.clientY-dn[1])>6)return;const r=R.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),cam);if(ray.intersectObject(sw,true).length)flip()});
+const ck=new T.Clock(),M=new T.Matrix4();let time=0,lv=0;
+R.setAnimationLoop(()=>{const dt=Math.min(ck.getDelta(),.2);time+=dt;const g=goal(step);for(const k in S){const d=g[k]-S[k];S[k]=still||Math.abs(d)<.004?g[k]:S[k]+d*Math.min(1,dt*(k==='s'?14:4.5))}
+ const key=JSON.stringify(S);if(key!==last){last=key;build()}
+ if(trip){trip.t=Math.min(1,trip.t+dt/1.1);const k=1-Math.pow(1-trip.t,3);cam.position.lerpVectors(trip.p0,trip.p,k);oc.target.lerpVectors(trip.t0,trip.t1,k);if(trip.t===1)trip=null}oc.update();
+ const live=on&&step===9;lv+=((live?1:0)-lv)*Math.min(1,dt*12);LED.o.emissiveIntensity=lv*1.6;lamp.intensity=lv*2.4;glow.material.opacity=lv*.8;onM.emissiveIntensity=lv*2.5;
+ const use=step>=1&&step<=5,pulse=use?.25+.2*Math.sin(time*4):0;for(const k of['mid','right']){legM[k].emissive.set('#00c853');legM[k].emissiveIntensity=(step===1||(step===4&&k==='mid')||(step===5&&k==='right'))?pulse+.2:0}
+ [['a',1],['b',1],['n',-1]].forEach(([k,dir],i)=>{beads[i].visible=live;if(live){for(let j=0;j<14;j++){let u=(j/14+(still?0:time*.12))%1;if(dir<0)u=1-u;W[k].c.getPoint(u,v);M.makeTranslation(v.x,v.y,v.z);beads[i].setMatrixAt(j,M)}beads[i].instanceMatrix.needsUpdate=true}});
+ R.render(sc,cam);names()});
+$('wait').remove()}
+try{scene()}catch(e){console.error(e);if($('wait'))$('wait').textContent='The 3D view could not start in this browser. You can still follow the written steps below.'}
+show(0);
+}
+</script>
+</body>
+</html>
